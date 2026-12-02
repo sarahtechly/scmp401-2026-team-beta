@@ -1,0 +1,63 @@
+@startuml
+title Withdrawal – Atomic Transaction Flow
+skinparam sequenceMessageAlign center
+skinparam responseMessageBelowArrow true
+
+actor Customer
+participant "Web Client" as Web
+participant "API Gateway" as GW
+participant "Authentication" as Auth
+participant "Transactions" as Tx
+participant "Accounts" as Acc
+participant "Audit" as Audit
+database "SQL Database\n(AES-256 at rest)" as DB
+
+Customer -> Web : 1. Enter amount A, click Withdraw
+Web -> GW : 2. POST /withdraw (HTTPS, TLS 1.3)
+GW -> GW : 3. Check rate limit
+GW -> Tx : forward request
+Tx -> Auth : 4. validateSession()
+Auth --> Tx : session valid
+
+Tx -> DB : 5. BEGIN
+activate DB
+Tx -> DB : 6. SELECT balance FOR UPDATE\n(lock account row)
+DB --> Tx : balance
+Tx -> Acc : 7. getAccountType(accountId)
+Acc --> Tx : type + floor\n(Current = -500, Savings = +100)
+
+Tx -> Tx : 8. Check: balance - A >= floor ?
+
+alt 9. balance - A >= floor (enough funds)
+  Tx -> DB : UPDATE account SET balance = balance - A
+  alt update OK
+    Tx -> DB : INSERT ledger record
+    alt ledger insert OK
+      Tx -> Audit : record("Withdrawal", A)
+      Audit -> DB : INSERT audit entry
+      Tx -> DB : COMMIT
+      deactivate DB
+      Tx --> GW : new balance
+      GW --> Web : 200 OK + new balance
+      Web --> Customer : Show new balance
+    else 11. error during ledger insert / audit
+      Tx -> DB : ROLLBACK (nothing changed)
+      deactivate DB
+      Tx --> GW : ERR_TRANSACTION_FAILED
+      GW --> Web : 500 error
+      Web --> Customer : "Something went wrong, no money was taken"
+    end
+  else 11. error during balance update
+    Tx -> DB : ROLLBACK (nothing changed)
+    Tx --> GW : ERR_TRANSACTION_FAILED
+    GW --> Web : 500 error
+    Web --> Customer : "Something went wrong, no money was taken"
+  end
+else 10. insufficient funds (balance - A < floor)
+  Tx -> DB : ROLLBACK
+  deactivate DB
+  Tx --> GW : ERR_INSUFFICIENT_FUNDS
+  GW --> Web : 422 ERR_INSUFFICIENT_FUNDS
+  Web --> Customer : "Insufficient funds"
+end
+@enduml
