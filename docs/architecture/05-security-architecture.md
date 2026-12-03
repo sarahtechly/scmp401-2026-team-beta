@@ -84,6 +84,12 @@ Security is built in layers, so that if one control fails, the others still prot
 - **Setting:** ZAP performs automated security scans, including passive scanning and active scanning, to identify vulnerabilities such as Cross-Site Scripting (XSS), SQL Injection indicators, and missing security headers.
 - **Why:** It helps identify security weaknesses in the running application that may not be detected through source code analysis alone.
 
+## Secret Detection – Gitleaks
+
+- **What:** Gitleaks is a security tool that scans source code repositories and Git history to detect exposed secrets, such as API keys, passwords, access tokens, and database credentials.
+- **Where:** Integrated into the Git workflow and CI/CD pipeline, especially during code commits and before merging changes into the main branch.
+- **Setting:** Gitleaks scans committed files and repository history for sensitive information. If exposed secrets are detected, the pipeline can be configured to fail and prevent the code from being merged or deployed.
+- **Why:** It prevents developers from accidentally exposing sensitive credentials in public or private repositories and reduces the risk of unauthorized access to system resources.
 
 
 ## Login flow
@@ -97,6 +103,7 @@ Security is built in layers, so that if one control fails, the others still prot
 7. During development, SonarQube analyzes the source code to detect potential security vulnerabilities and code quality issues before deployment.
 8. After deployment to the testing environment, OWASP ZAP scans the running application to identify potential runtime security vulnerabilities. Security findings are reviewed and fixed before production release.
 
+
 ## Summary table
 
 | Control | Where | Setting | Why |
@@ -108,5 +115,7 @@ Security is built in layers, so that if one control fails, the others still prot
 | JWT session | Authentication module + every request | Signed token with user ID, role and expiry (30 min); stored in an HttpOnly, Secure, SameSite=Strict cookie | Browser scripts cannot steal it |
 | WAF | API Gateway | Blocks known attacks like SQL injection and cross-site scripting | Bad requests never reach the app |
 | Rate limiting | API Gateway | Max 120 requests/minute per IP; max 30 login attempts per 15 minutes per IP | Stops flooding and brute force |
-
+| SonarQube (SAST) | CI/CD pipeline | Automated source code analysis and Quality Gate | Detects security vulnerabilities, bugs, and code quality issues before deployment |
+| OWASP ZAP (DAST) | Testing environment | Automated passive and active security scanning | Detects potential vulnerabilities in the running application |
+| Gitleaks | Git workflow + CI/CD pipeline | Scans commits, files, and Git history for exposed secrets | Prevents accidental exposure of API keys, passwords, access tokens, and database credentials |
 
