@@ -3,7 +3,7 @@
 **Project:** Secure Web-Based Banking System, Team Beta
 **Milestone:** 3 (Sprint 3)
 **Owner:** Product Owner, with the UI/UX Lead
-**Source file:** [`user-flows.drawio`](user-flows.drawio) (one page per flow; open it in draw.io / app.diagrams.net)
+**Source file:** [`02-user-flows.drawio`](02-user-flows.drawio) (one page per flow; open it in draw.io / app.diagrams.net)
 
 These diagrams show, step by step, how a user moves through the 4 core journeys of the system: every screen, every decision, every API call and every error state.
 
@@ -24,7 +24,7 @@ These diagrams show, step by step, how a user moves through the 4 core journeys 
 
 ## 2.1 Flow 1 – User Registration & MFA Enrolment
 
-![User flow 1 – registration and MFA enrolment](images/flow-1-registration-mfa.png)
+![User flow 1 – registration and MFA enrolment](02-flow-1-registration-mfa.png)
 
 | Step | What happens | Error state |
 |---|---|---|
@@ -37,7 +37,7 @@ These diagrams show, step by step, how a user moves through the 4 core journeys 
 
 ## 2.2 Flow 2 – Secure Login, Dashboard & Balance Inquiry
 
-![User flow 2 – login, dashboard and balance inquiry](images/flow-2-dashboard.png)
+![User flow 2 – login, dashboard and balance inquiry](02-flow-2-dashboard.png)
 
 | Step | What happens | Error state |
 |---|---|---|
@@ -52,7 +52,7 @@ These diagrams show, step by step, how a user moves through the 4 core journeys 
 
 ## 2.3 Flow 3 – Fund Transfer & Overdraft Exception Handler
 
-![User flow 3 – fund transfer and overdraft handling](images/flow-3-transfer-overdraft.png)
+![User flow 3 – fund transfer and overdraft handling](02-flow-3-transfer-overdraft.png)
 
 | Step | What happens | Error state |
 |---|---|---|
@@ -68,7 +68,7 @@ These diagrams show, step by step, how a user moves through the 4 core journeys 
 
 ## 2.4 Flow 4 – Administrative Audit & Account Management
 
-![User flow 4 – administration and audit](images/flow-4-admin-audit.png)
+![User flow 4 – administration and audit](02-flow-4-admin-audit.png)
 
 **Bank Administrator**
 
