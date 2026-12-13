@@ -215,3 +215,65 @@ def withdraw():
                      ip=request.remote_addr, details={"amount": to_amount(cents)})
     return jsonify(receipt(conn, tx_id, g.user["user_id"])), 201
 
+# ---------------------------------------------------------------- transfer
+
+def _log_failed_transfer(conn, src, dst, cents, description, code):
+    """Bonus: keep a FAILED ledger row + audit entry. Runs AFTER the rollback, in its own small transaction."""
+    try:
+        with transaction(conn):
+            tx_id = new_id()
+            conn.execute("""INSERT INTO ledger_transactions (tx_id, tx_type, status, source_account_id, target_account_id,
+                            amount_cents, description, failure_code, initiated_by, created_at)
+                            VALUES (?, 'TRANSFER', 'FAILED', ?, ?, ?, ?, ?, ?, ?)""",
+                         (tx_id, src["account_id"], dst["account_id"], cents, description, code,
+                          g.user["user_id"], now_iso()))
+            audit.record(conn, "TRANSFER", outcome="FAILURE", user_id=g.user["user_id"],
+                         account_id=src["account_id"], tx_id=tx_id, ip=request.remote_addr,
+                         details={"amount": to_amount(cents), "to": dst["account_number"], "reason": code})
+    except Exception:                      # never hide the real error from the customer
+        current_app.logger.exception("Could not record the failed transfer")
+
+
+@bank_bp.post("/transfers")
+@require_auth("CUSTOMER")
+def transfer():
+    body = _json_body()
+    cents = to_cents(body.get("amount"))
+    source_id = _required_str(body, "source_account_id")
+    target_number = _required_str(body, "target_account_number")
+    description = _optional_description(body)
+    conn = get_db()
+    src = dst = None
+    try:
+        with transaction(conn):                                    # BEGIN IMMEDIATE = locks the rows
+            src = conn.execute("SELECT * FROM accounts WHERE account_id = ?", (source_id,)).fetchone()
+            if src is None: raise ApiError(404, "ERR_NOT_FOUND", "Account was not found.")
+            if src["user_id"] != g.user["user_id"]: raise ApiError(403, "ERR_FORBIDDEN", "Not your account.")
+            dst = conn.execute("SELECT * FROM accounts WHERE account_number = ?", (target_number,)).fetchone()
+            if dst is None: raise ApiError(404, "ERR_NOT_FOUND", "Target account was not found.")
+            if dst["account_id"] == src["account_id"]: raise ApiError(400, "ERR_SAME_ACCOUNT", "Choose a different account.")
+            if src["status"] != "ACTIVE" or dst["status"] != "ACTIVE":
+                raise ApiError(409, "ERR_ACCOUNT_INACTIVE", "The account is frozen or closed.")
+            acc_type = conn.execute("SELECT * FROM account_types WHERE type_code = ?", (src["type_code"],)).fetchone()
+            new_src = src["balance_cents"] - cents
+            if new_src < floor_cents(src, acc_type):
+                raise ApiError(409, "ERR_INSUFFICIENT_FUNDS", "This would take the balance below the permitted floor.",
+                               {"available": to_amount(_available(src, acc_type))})
+            new_dst = dst["balance_cents"] + cents
+            conn.execute("UPDATE accounts SET balance_cents = ? WHERE account_id = ?", (new_src, src["account_id"]))
+            conn.execute("UPDATE accounts SET balance_cents = ? WHERE account_id = ?", (new_dst, dst["account_id"]))
+            tx_id = new_id()
+            conn.execute("""INSERT INTO ledger_transactions (tx_id, tx_type, status, source_account_id, target_account_id,
+                            amount_cents, source_balance_after_cents, target_balance_after_cents, description, initiated_by, created_at)
+                            VALUES (?, 'TRANSFER', 'COMPLETED', ?, ?, ?, ?, ?, ?, ?, ?)""",
+                         (tx_id, src["account_id"], dst["account_id"], cents, new_src, new_dst,
+                          description, g.user["user_id"], now_iso()))
+            audit.record(conn, "TRANSFER", user_id=g.user["user_id"], account_id=src["account_id"], tx_id=tx_id,
+                         ip=request.remote_addr, details={"amount": to_amount(cents), "to": dst["account_number"]})
+    except ApiError as e:
+        if e.code == "ERR_INSUFFICIENT_FUNDS" and src is not None and dst is not None:
+            _log_failed_transfer(conn, src, dst, cents, description, e.code)
+        raise
+    return jsonify(receipt(conn, tx_id, g.user["user_id"])), 201
+
+
