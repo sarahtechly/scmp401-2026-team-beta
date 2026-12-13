@@ -275,5 +275,50 @@ def transfer():
             _log_failed_transfer(conn, src, dst, cents, description, e.code)
         raise
     return jsonify(receipt(conn, tx_id, g.user["user_id"])), 201
+# ---------------------------------------------------------------- history
+
+@bank_bp.get("/transactions/history")
+@require_auth("CUSTOMER")
+def history():
+    uid = g.user["user_id"]
+    args = request.args
+    page = _int_arg(args.get("page"), "page", 1, 1, 1_000_000)
+    page_size = _int_arg(args.get("page_size"), "page_size", 10, 1, 100)
+
+    # my own transactions; failed attempts of other people towards my account stay private
+    clauses = ["(s.user_id = ? OR (t.user_id = ? AND l.status <> 'FAILED'))"]
+    params = [uid, uid]
+
+    conn = get_db()
+    account_id = (args.get("account_id") or "").strip()
+    if account_id:
+        acc = conn.execute("SELECT user_id FROM accounts WHERE account_id = ?", (account_id,)).fetchone()
+        if acc is None: raise ApiError(404, "ERR_NOT_FOUND", "Account was not found.")
+        if acc["user_id"] != uid: raise ApiError(403, "ERR_FORBIDDEN", "Not your account.")
+        clauses.append("(l.source_account_id = ? OR l.target_account_id = ?)")
+        params += [account_id, account_id]
+
+    tx_type = (args.get("type") or "").strip().upper()
+    if tx_type == "WITHDRAW":
+        tx_type = "WITHDRAWAL"
+    if tx_type:
+        if tx_type not in TX_TYPES:
+            raise ApiError(400, "ERR_VALIDATION", "Unknown transaction type.", {"field": "type"})
+        clauses.append("l.tx_type = ?")
+        params.append(tx_type)
+
+    status = (args.get("status") or "").strip().upper()
+    if status:
+        if status not in TX_STATUSES:
+            raise ApiError(400, "ERR_VALIDATION", "Unknown status.", {"field": "status"})
+        clauses.append("l.status = ?")
+        params.append(status)
+
+    where = " WHERE " + " AND ".join(clauses)
+    total = conn.execute("SELECT COUNT(*) AS n " + _TX_JOINS + where, params).fetchone()["n"]
+    rows = conn.execute(_TX_SELECT + where + " ORDER BY l.created_at DESC, l.rowid DESC LIMIT ? OFFSET ?",
+                        params + [page_size, (page - 1) * page_size]).fetchall()
+    items = [{**_tx_dict(r, uid), "description": r["description"], "failure_code": r["failure_code"]} for r in rows]
+    return jsonify(items=items, page=page, page_size=page_size, total=total)
 
 
