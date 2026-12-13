@@ -3,11 +3,11 @@
 **Project:** Secure Web-Based Banking System, Team Beta
 **Milestone:** 3 (Sprint 3)
 **Owner:** Product Owner, with the UI/UX Lead
-**Source file:** [`ia-map.drawio`](ia-map.drawio) (open it in draw.io / app.diagrams.net)
+**Source file:** [`01-ia-map.drawio`](01-ia-map.drawio) (open it in draw.io / app.diagrams.net)
 
 The IA map shows every screen of the system and how users move between them. Screens are grouped by **authentication state** (signed out or signed in) and by **role** (Customer, Bank Administrator, Auditor).
 
-![Information architecture map](images/ia-map.png)
+![Information architecture map](01-ia-map.png)
 
 ## 1.1 Screen inventory
 
