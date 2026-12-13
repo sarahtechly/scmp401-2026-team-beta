@@ -70,6 +70,22 @@ Security is built in layers, so that if one control fails, the others still prot
 - **Setting:** Maximum 120 requests per minute per IP address. Maximum 30 login attempts per 15 minutes per IP address.
 - **Why:** Stops flooding (denial of service) and brute-force login attempts. Rate limiting works per IP, while account lockout works per account, so an attacker is limited both ways.
 
+## Static Application Security Testing (SAST) – SonarQube
+
+- **What:** SonarQube is a static code analysis tool that examines source code to identify potential security vulnerabilities, bugs, security hotspots, and code quality issues without executing the application.
+- **Where:** Integrated into the CI/CD pipeline during the development process.
+- **Setting:** Every code update pushed to the GitHub repository is analyzed by SonarQube. The Quality Gate checks whether the code meets the defined security and quality standards.
+- **Why:** It helps developers detect and fix security problems early, before the application is deployed.
+
+## Dynamic Application Security Testing (DAST) – OWASP ZAP
+
+- **What:** OWASP ZAP is a dynamic security testing tool that scans a running web application to identify potential security vulnerabilities.
+- **Where:** Integrated into the CI/CD pipeline during the testing stage, after the application is deployed to a test environment.
+- **Setting:** ZAP performs automated security scans, including passive scanning and active scanning, to identify vulnerabilities such as Cross-Site Scripting (XSS), SQL Injection indicators, and missing security headers.
+- **Why:** It helps identify security weaknesses in the running application that may not be detected through source code analysis alone.
+
+
+
 ## Login flow
 
 1. The user opens the site over HTTPS (TLS 1.3). The API Gateway checks the WAF rules and the rate limits.
@@ -78,6 +94,8 @@ Security is built in layers, so that if one control fails, the others still prot
 4. If the password is correct, the system asks for the 6-digit MFA code from the authenticator app (valid 30 seconds).
 5. If the code is correct, the system issues a signed JWT (user ID, role, 30-minute expiry) and sets it in an HttpOnly, Secure, SameSite=Strict cookie.
 6. On every later request, the API Gateway and application check the JWT signature and expiry. If the token is missing, invalid or expired, the request is rejected and the user must log in again.
+7. During development, SonarQube analyzes the source code to detect potential security vulnerabilities and code quality issues before deployment.
+8. After deployment to the testing environment, OWASP ZAP scans the running application to identify potential runtime security vulnerabilities. Security findings are reviewed and fixed before production release.
 
 ## Summary table
 
@@ -90,3 +108,5 @@ Security is built in layers, so that if one control fails, the others still prot
 | JWT session | Authentication module + every request | Signed token with user ID, role and expiry (30 min); stored in an HttpOnly, Secure, SameSite=Strict cookie | Browser scripts cannot steal it |
 | WAF | API Gateway | Blocks known attacks like SQL injection and cross-site scripting | Bad requests never reach the app |
 | Rate limiting | API Gateway | Max 120 requests/minute per IP; max 30 login attempts per 15 minutes per IP | Stops flooding and brute force |
+
+
