@@ -1,0 +1,535 @@
+openapi: 3.0.3
+info:
+  title: Team Beta Bank API
+  version: 1.0.0
+  description: Secure Web-Based Banking System API contract for SCMP 401 Milestone 3.
+servers:
+  - url: http://localhost:5000/api/v1
+tags:
+  - name: Authentication
+  - name: Customer
+  - name: Transactions
+  - name: Administration
+  - name: Audit
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details:
+              type: object
+              additionalProperties: true
+    User:
+      type: object
+      properties:
+        user_id: { type: string, format: uuid }
+        role: { type: string, enum: [CUSTOMER, BANK_ADMIN, AUDITOR] }
+        name: { type: string }
+    Account:
+      type: object
+      properties:
+        account_id: { type: string, format: uuid }
+        account_number: { type: string, pattern: '^[0-9]{10}$' }
+        type: { type: string, enum: [CURRENT, SAVINGS] }
+        status: { type: string, enum: [ACTIVE, FROZEN, CLOSED] }
+        balance: { type: string, example: "200.00" }
+        overdraft_limit: { type: string, example: "500.00" }
+        minimum_balance: { type: string, example: "0.00" }
+        floor: { type: string, example: "-500.00" }
+        available: { type: string, example: "700.00" }
+        interest_rate: { type: string, example: "0.00" }
+    Receipt:
+      type: object
+      properties:
+        tx_id: { type: string, format: uuid }
+        type: { type: string, enum: [DEPOSIT, WITHDRAWAL, TRANSFER, INTEREST] }
+        status: { type: string, enum: [PENDING, COMPLETED, FAILED] }
+        amount: { type: string, example: "600.00" }
+        source_account_number: { type: string }
+        target_account_number: { type: string }
+        source_balance_after: { type: string }
+        target_balance_after: { type: string }
+        overdraft_used: { type: boolean }
+        created_at: { type: string, format: date-time }
+    TransferRequest:
+      type: object
+      required: [source_account_id, target_account_number, amount]
+      properties:
+        source_account_id: { type: string, format: uuid }
+        target_account_number: { type: string, pattern: '^[0-9]{10}$' }
+        amount: { type: string, pattern: '^[0-9]+(\\.[0-9]{1,2})?$', example: "250.00" }
+        description: { type: string, maxLength: 80 }
+    AccountMovementRequest:
+      type: object
+      required: [account_id, amount]
+      properties:
+        account_id: { type: string, format: uuid }
+        amount: { type: string, example: "100.00" }
+    HistoryResponse:
+      type: object
+      properties:
+        items: { type: array, items: { type: object, additionalProperties: true } }
+        page: { type: integer, example: 1 }
+        page_size: { type: integer, example: 20 }
+        total: { type: integer, example: 0 }
+    AuditVerification:
+      type: object
+      properties:
+        valid: { type: boolean }
+        entries: { type: integer }
+        broken_at_audit_id: { type: integer }
+  responses:
+    BadRequest:
+      description: Validation or invalid amount.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: Missing, invalid, or expired token.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Role or ownership check failed.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Account or user not found.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: Business rule conflict, such as insufficient funds or inactive account.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Unexpected error; transaction is rolled back.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+security:
+  - bearerAuth: []
+paths:
+  /auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a user and begin MFA enrollment
+      security: []
+      description: Exact registration request property names must be confirmed with the authentication implementation owner; the response fields are fixed by the team rules.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name: { type: string }
+                username: { type: string }
+                email: { type: string, format: email }
+                phone: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '201':
+          description: User created; returns user_id, mfa_secret, otpauth_uri and mfa_token.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user_id: { type: string, format: uuid }
+                  mfa_secret: { type: string }
+                  otpauth_uri: { type: string }
+                  mfa_token: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { description: ERR_DUPLICATE }
+        '429': { description: ERR_RATE_LIMITED }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/login:
+    post:
+      tags: [Authentication]
+      summary: Validate credentials and start MFA
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        '200':
+          description: MFA challenge created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mfa_required, mfa_token]
+                properties:
+                  mfa_required: { type: boolean, example: true }
+                  mfa_token: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: ERR_INVALID_CREDENTIALS }
+        '403': { description: ERR_ACCOUNT_LOCKED }
+        '429': { description: ERR_RATE_LIMITED }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/mfa/verify:
+    post:
+      tags: [Authentication]
+      summary: Verify MFA and issue the access JWT
+      security: []
+      parameters:
+        - in: header
+          name: Authorization
+          required: true
+          schema: { type: string }
+          description: Bearer temporary mfa_token from login or registration.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code: { type: string, pattern: '^[0-9]{6}$' }
+      responses:
+        '200':
+          description: Access token issued; expires after 1800 seconds.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token: { type: string }
+                  token_type: { type: string, example: Bearer }
+                  expires_in: { type: integer, example: 1800 }
+                  user: { $ref: '#/components/schemas/User' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: ERR_INVALID_MFA or ERR_UNAUTHORIZED }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Sign out the current user
+      responses:
+        '204': { description: Signed out; no response body. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /accounts/me:
+    get:
+      tags: [Customer]
+      summary: Get the signed-in customer's accounts
+      responses:
+        '200':
+          description: Customer account list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: '#/components/schemas/Account' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /accounts:
+    post:
+      tags: [Customer]
+      summary: Open a Current or Savings account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type]
+              properties:
+                type: { type: string, enum: [CURRENT, SAVINGS] }
+      responses:
+        '201':
+          description: Created account.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Account' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /transactions/deposit:
+    post:
+      tags: [Transactions]
+      summary: Deposit money into an owned account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountMovementRequest' }
+      responses:
+        '201':
+          description: Deposit receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /transactions/withdraw:
+    post:
+      tags: [Transactions]
+      summary: Withdraw money from an owned account
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AccountMovementRequest' }
+      responses:
+        '201':
+          description: Withdrawal receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /transfers:
+    post:
+      tags: [Transactions]
+      summary: Execute an atomic fund transfer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TransferRequest' }
+      responses:
+        '201':
+          description: Transfer completed; returns a receipt.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Receipt' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /transactions/history:
+    get:
+      tags: [Transactions]
+      summary: Read the signed-in customer's transaction history
+      parameters:
+        - in: query
+          name: account_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: type
+          schema: { type: string, enum: [DEPOSIT, WITHDRAWAL, TRANSFER, INTEREST] }
+        - in: query
+          name: status
+          schema: { type: string, enum: [PENDING, COMPLETED, FAILED] }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses:
+        '200':
+          description: Paginated transaction list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/customers:
+    get:
+      tags: [Administration]
+      summary: List customers and their accounts
+      responses:
+        '200':
+          description: Customer list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  customers: { type: array, items: { type: object, additionalProperties: true } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/accounts/{id}/freeze:
+    post:
+      tags: [Administration]
+      summary: Freeze an account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Account frozen. Exact response schema is implementation-defined by the team contract. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/accounts/{id}/unfreeze:
+    post:
+      tags: [Administration]
+      summary: Unfreeze an account
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Account unfrozen. Exact response schema is implementation-defined by the team contract. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/users/{id}/unlock:
+    post:
+      tags: [Administration]
+      summary: Unlock a user's login
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: User unlocked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/parameters:
+    get:
+      tags: [Administration]
+      summary: Read bank account parameters
+      responses:
+        '200':
+          description: Parameter list.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  parameters: { type: array, items: { type: object, additionalProperties: true } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /admin/parameters/{type}:
+    put:
+      tags: [Administration]
+      summary: Update parameters for an account type
+      description: Request fields are not specified by the shared team rules. Confirm the exact payload with the backend/authentication owner before integration.
+      parameters:
+        - in: path
+          name: type
+          required: true
+          schema: { type: string, enum: [CURRENT, SAVINGS] }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Exact allowed properties must be agreed with the implementation owner.
+      responses:
+        '200': { description: Parameters updated. }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /audit/logs:
+    get:
+      tags: [Audit]
+      summary: Filter and read audit logs
+      parameters:
+        - in: query
+          name: from
+          schema: { type: string, format: date }
+        - in: query
+          name: to
+          schema: { type: string, format: date }
+        - in: query
+          name: tx_id
+          schema: { type: string, format: uuid }
+        - in: query
+          name: event_type
+          schema: { type: string }
+        - in: query
+          name: outcome
+          schema: { type: string, enum: [SUCCESS, FAILURE] }
+        - in: query
+          name: page
+          schema: { type: integer, minimum: 1, default: 1 }
+        - in: query
+          name: page_size
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Paginated audit log list.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/HistoryResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /audit/verify:
+    get:
+      tags: [Audit]
+      summary: Verify the audit hash chain
+      responses:
+        '200':
+          description: Integrity verification result.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuditVerification' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
