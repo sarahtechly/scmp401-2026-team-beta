@@ -153,7 +153,7 @@ def test_frozen_account_refuses_deposit(client):
     cur = accounts(client, hc)["CURRENT"]
     ha = sign_in(client, "admin", "Admin2026!")
     r = client.post(f"{API}/admin/accounts/{cur['account_id']}/freeze",
-                    headers=ha, json={"reason": "test"})
+                                    headers=ha, json={"reason": "testing"})
     assert r.status_code == 200
     r = deposit(client, hc, cur["account_id"], "10.00")
     assert r.status_code == 409
