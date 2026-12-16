@@ -42,7 +42,7 @@ These diagrams show, step by step, how a user moves through the 4 core journeys 
 | Step | What happens | Error state |
 |---|---|---|
 | 1 | The customer signs in with user ID and password (`POST /api/v1/auth/login`). | |
-| 2 | A locked account cannot sign in (SR-1.2). | `ERR_ACCOUNT_LOCKED` (403) |
+| 2 | A locked account cannot sign in (SR-1.2). The customer can try again after 15 minutes, or after the Bank Administrator unlocks it. | `ERR_ACCOUNT_LOCKED` (403) |
 | 3 | A wrong password is counted: 3 wrong in 5 minutes locks the account for 15 minutes. | `ERR_INVALID_CREDENTIALS` (401) |
 | 4 | Step 2: the 6-digit MFA code (SR-1.3). | `ERR_INVALID_MFA` (401) |
 | 5 | The JWT is sent as `Authorization: Bearer <token>` on every request (SR-1.4). | |
