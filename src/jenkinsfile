@@ -1,0 +1,365 @@
+pipeline {
+    agent any
+
+    tools {
+        nodejs 'node20'
+    }
+
+    options {
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '10'))
+        timestamps()
+    }
+
+    parameters {
+        string(
+            name: 'SONAR_PROJECT_KEY',
+            defaultValue: 'bank-system',
+            description: 'Exact project key from SonarQube'
+        )
+
+        string(
+            name: 'STAGING_URL',
+            defaultValue: 'http://host.docker.internal:8000',
+            description: 'Frontend URL reachable from Jenkins'
+        )
+
+        booleanParam(
+            name: 'DEPLOY_PRODUCTION',
+            defaultValue: false,
+            description: 'Run the Ansible production deployment'
+        )
+
+        string(
+            name: 'PRODUCTION_HEALTH_URL',
+            defaultValue: 'https://13-60-217-94.sslip.io/api/health',
+            description: 'Production health URL reachable from Jenkins'
+        )
+    }
+
+    environment {
+        APP_NAME = 'bank-system'
+        COMPOSE_PROJECT_NAME = 'banking-system-se-main'
+        SONAR_HOST_URL = 'http://sonarqube:9000'
+        MONGO_USER = 'bank'
+        COOKIE_SECURE = 'false'
+        PROD_SSH_CRED_ID = 'prod-server-ssh'
+        ANSIBLE_HOST_KEY_CHECKING = 'False'
+    }
+
+    stages {
+        stage('Check Configuration & Tools') {
+            steps {
+                script {
+                    if (!params.SONAR_PROJECT_KEY?.trim()) {
+                        error('SONAR_PROJECT_KEY is required.')
+                    }
+
+                    if (!params.STAGING_URL?.trim()) {
+                        error('STAGING_URL is required.')
+                    }
+
+                    if (
+                        params.DEPLOY_PRODUCTION &&
+                        !params.PRODUCTION_HEALTH_URL?.trim()
+                    ) {
+                        error('PRODUCTION_HEALTH_URL is required when DEPLOY_PRODUCTION is true.')
+                    }
+                }
+
+                sh '''
+                    set -eu
+
+                    node --version
+                    npm --version
+                    git --version
+                    docker --version
+                    docker compose version
+                    docker info > /dev/null
+                    gitleaks version
+                    curl --version > /dev/null
+
+                    test -d src/client/src
+                    test -d src/server/src
+                '''
+            }
+        }
+
+        stage('Secret Detection') {
+            steps {
+                sh '''
+                    set -eu
+                    gitleaks detect --source=. --no-git --redact --verbose
+                '''
+            }
+        }
+
+        stage('Install Dependencies') {
+            steps {
+                dir('src/client') {
+                    sh '''
+                        set -eu
+                        if [ -f package-lock.json ]; then
+                            npm ci
+                        else
+                            npm install
+                        fi
+                    '''
+                }
+
+                dir('src/server') {
+                    sh '''
+                        set -eu
+                        if [ -f package-lock.json ]; then
+                            npm ci
+                        else
+                            npm install
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('Pre-Build Phase') {
+            parallel {
+                stage('Code Linting') {
+                    steps {
+                        dir('src/client') {
+                            sh 'npm run lint'
+                        }
+
+                        dir('src/server') {
+                            sh 'npm run lint'
+                        }
+                    }
+                }
+
+                stage('SAST (SonarQube Analysis)') {
+                    steps {
+                        script {
+                            def scannerHome = tool 'sonar-scanner'
+
+                            withEnv([
+                                "SCANNER_HOME=${scannerHome}",
+                                "SONAR_PROJECT_KEY=${params.SONAR_PROJECT_KEY.trim()}"
+                            ]) {
+                                withCredentials([
+                                    string(
+                                        credentialsId: 'sonar-token-for-bank',
+                                        variable: 'SONAR_TOKEN'
+                                    )
+                                ]) {
+                                    timeout(time: 15, unit: 'MINUTES') {
+                                        sh '''
+                                            set +x
+                                            set -eu
+
+                                            test -x "$SCANNER_HOME/bin/sonar-scanner"
+
+                                            "$SCANNER_HOME/bin/sonar-scanner" \
+                                                -Dsonar.login="$SONAR_TOKEN" \
+                                                -Dsonar.projectKey="$SONAR_PROJECT_KEY" \
+                                                -Dsonar.projectName="Bank System" \
+                                                -Dsonar.sources=src/client/src,src/server/src \
+                                                -Dsonar.exclusions="**/node_modules/**,**/dist/**,**/coverage/**" \
+                                                -Dsonar.host.url="$SONAR_HOST_URL" \
+                                                -Dsonar.qualitygate.wait=true \
+                                                -Dsonar.qualitygate.timeout=300
+                                        '''
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                stage('Dependency & Vulnerability Scanning') {
+                    steps {
+                        dir('src/server') {
+                            sh 'npm audit --audit-level=high'
+                        }
+
+                        dir('src/client') {
+                            sh 'npm audit --audit-level=high'
+                        }
+                    }
+                }
+
+                stage('Automated Tests') {
+                    steps {
+                        dir('src/server') {
+                            sh 'npm test'
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Build Phase') {
+            stages {
+                stage('Build Frontend') {
+                    steps {
+                        dir('src/client') {
+                            sh 'npm run build'
+                        }
+                    }
+                }
+
+                stage('Build Docker Images') {
+                    steps {
+                        withCredentials([
+                            string(credentialsId: 'banking-mongo-password', variable: 'MONGO_PASS'),
+                            string(credentialsId: 'banking-mern-jwt-secret', variable: 'JWT_SECRET'),
+                            string(credentialsId: 'banking-enc-key', variable: 'ENC_KEY'),
+                            string(credentialsId: 'banking-backup-passphrase', variable: 'BACKUP_PASSPHRASE')
+                        ]) {
+                            sh '''
+                                set +x
+                                set -eu
+
+                                docker compose -f src/docker-compose.yml config --quiet
+                                docker compose -f src/docker-compose.yml build
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Staging Deployment & Testing') {
+            stages {
+                stage('Staging Deployment') {
+                    steps {
+                        withCredentials([
+                            string(credentialsId: 'banking-mongo-password', variable: 'MONGO_PASS'),
+                            string(credentialsId: 'banking-mern-jwt-secret', variable: 'JWT_SECRET'),
+                            string(credentialsId: 'banking-enc-key', variable: 'ENC_KEY'),
+                            string(credentialsId: 'banking-backup-passphrase', variable: 'BACKUP_PASSPHRASE')
+                        ]) {
+                            sh '''
+                                set +x
+                                set -eu
+
+                                docker compose -f src/docker-compose.yml up -d --wait --wait-timeout 120
+                                docker compose -f src/docker-compose.yml ps
+                            '''
+                        }
+                    }
+                }
+
+                stage('Staging Smoke Test') {
+                    steps {
+                        withEnv([
+                            "BANK_STAGING_URL=${params.STAGING_URL.trim()}"
+                        ]) {
+                            sh '''
+                                set -eu
+
+                                curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-connrefused --connect-timeout 5 --max-time 15 --output /dev/null "$BANK_STAGING_URL"
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Production Deployment') {
+            when {
+                expression { return params.DEPLOY_PRODUCTION }
+            }
+
+            stages {
+                stage('Check Production Tools') {
+                    steps {
+                        sh '''
+                            set -eu
+
+                            ansible-playbook --version
+                            test -f src/ansible/inventory.ini
+                            test -f src/ansible/deploy.yml
+                        '''
+                    }
+                }
+
+                stage('Manual Approval') {
+                    steps {
+                        timeout(time: 30, unit: 'MINUTES') {
+                            input(
+                                message: 'Deploy this build to AWS EC2 production (13.60.217.94)?',
+                                ok: 'Deploy'
+                            )
+                        }
+                    }
+                }
+
+                stage('Deploy with Ansible') {
+                    steps {
+                        withCredentials([
+                            sshUserPrivateKey(
+                                credentialsId: "${env.PROD_SSH_CRED_ID}",
+                                keyFileVariable: 'SSH_KEY',
+                                usernameVariable: 'SSH_USER'
+                            ),
+                            string(credentialsId: 'banking-mongo-password', variable: 'MONGO_PASS'),
+                            string(credentialsId: 'banking-mern-jwt-secret', variable: 'JWT_SECRET'),
+                            string(credentialsId: 'banking-enc-key', variable: 'ENC_KEY'),
+                            string(credentialsId: 'banking-backup-passphrase', variable: 'BACKUP_PASSPHRASE')
+                        ]) {
+                            sh '''
+                                set +x
+                                set -eu
+
+                                EXTRA_VARS_FILE=$(mktemp)
+                                trap 'rm -f "$EXTRA_VARS_FILE"' EXIT
+
+                                cat <<EOF > "$EXTRA_VARS_FILE"
+mongo_user: "${MONGO_USER}"
+mongo_pass: "${MONGO_PASS}"
+jwt_secret: "${JWT_SECRET}"
+enc_key: "${ENC_KEY}"
+backup_passphrase: "${BACKUP_PASSPHRASE}"
+cookie_secure: "true"
+EOF
+
+                                ansible-playbook \
+                                    -i src/ansible/inventory.ini \
+                                    src/ansible/deploy.yml \
+                                    --private-key "$SSH_KEY" \
+                                    -u "$SSH_USER" \
+                                    -e @"$EXTRA_VARS_FILE"
+                            '''
+                        }
+                    }
+                }
+
+                stage('Production Smoke Test') {
+                    steps {
+                        withEnv([
+                            "BANK_PRODUCTION_HEALTH_URL=${params.PRODUCTION_HEALTH_URL.trim()}"
+                        ]) {
+                            sh '''
+                                set -eu
+
+                                curl --fail --silent --show-error --retry 12 --retry-delay 5 --retry-connrefused --connect-timeout 5 --max-time 15 --output /dev/null "$BANK_PRODUCTION_HEALTH_URL"
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Bank System pipeline completed successfully.'
+        }
+
+        failure {
+            echo 'Pipeline failed. Check the failed stage in Console Output.'
+        }
+
+        always {
+            cleanWs()
+        }
+    }
+}
