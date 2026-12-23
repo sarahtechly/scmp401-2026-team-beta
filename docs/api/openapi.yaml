@@ -1,0 +1,1845 @@
+openapi: 3.0.3
+info:
+  title: Secure Web-Based Banking API
+  version: 1.0.0
+  description: SCMP 401 Team Beta. Session is an HttpOnly cookie "sid" valid 30 minutes. Balances in responses are
+    US cents; amounts in requests are US dollars.
+servers:
+- url: /api
+- url: http://localhost:5000/api
+  description: Local development
+security:
+- sessionCookie: []
+paths:
+  /health:
+    get:
+      tags:
+      - System
+      summary: Health check
+      operationId: getHealth
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+  /auth/register:
+    post:
+      tags:
+      - Auth
+      summary: Open an account (sets the session cookie)
+      operationId: postAuthRegister
+      description: 'Access: public'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '409':
+          $ref: '#/components/responses/E409'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 60
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 10
+                  maxLength: 72
+                  format: password
+                  description: Upper case, lower case and a number
+                accountType:
+                  type: string
+                  enum:
+                  - current
+                  - savings
+              required:
+              - name
+              - email
+              - password
+  /auth/login:
+    post:
+      tags:
+      - Auth
+      summary: 'Sign in: password, then TOTP code. Returns needFace if a passkey exists'
+      operationId: postAuthLogin
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  needFace:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '423':
+          $ref: '#/components/responses/E423'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  maxLength: 72
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+              required:
+              - email
+              - password
+  /auth/logout:
+    post:
+      tags:
+      - Auth
+      summary: Sign out (clears the cookie)
+      operationId: postAuthLogout
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+  /auth/me:
+    get:
+      tags:
+      - Auth
+      summary: Current user
+      operationId: getAuthMe
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                  email:
+                    type: string
+                    format: email
+                  role:
+                    type: string
+                    enum:
+                    - user
+                    - admin
+                    - auditor
+                  totpEnabled:
+                    type: boolean
+                  faceEnabled:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /auth/password:
+    post:
+      tags:
+      - Auth
+      summary: Change password
+      operationId: postAuthPassword
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                current:
+                  type: string
+                password:
+                  type: string
+                  minLength: 10
+                  maxLength: 72
+                  format: password
+                  description: Upper case, lower case and a number
+              required:
+              - current
+              - password
+  /auth/forgot:
+    post:
+      tags:
+      - Auth
+      summary: Request a password-reset link (same answer for any e-mail)
+      operationId: postAuthForgot
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  message:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  format: email
+              required:
+              - email
+  /auth/reset:
+    post:
+      tags:
+      - Auth
+      summary: Set a new password with a single-use token
+      operationId: postAuthReset
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+                  pattern: ^[0-9a-f]{64}$
+                password:
+                  type: string
+                  minLength: 10
+                  maxLength: 72
+                  format: password
+                  description: Upper case, lower case and a number
+              required:
+              - token
+              - password
+  /auth/face/options:
+    post:
+      tags:
+      - Face ID
+      summary: WebAuthn sign-in options (needs the short-lived "pre" cookie)
+      operationId: postAuthFaceOptions
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+  /auth/face/verify:
+    post:
+      tags:
+      - Face ID
+      summary: Verify the WebAuthn assertion and start the session
+      operationId: postAuthFaceVerify
+      description: 'Access: public'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+              required:
+              - id
+  /face/register/options:
+    post:
+      tags:
+      - Face ID
+      summary: WebAuthn registration options
+      operationId: postFaceRegisterOptions
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /face/register/verify:
+    post:
+      tags:
+      - Face ID
+      summary: Store the new passkey
+      operationId: postFaceRegisterVerify
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+              required:
+              - id
+  /face/remove:
+    post:
+      tags:
+      - Face ID
+      summary: Remove all passkeys
+      operationId: postFaceRemove
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /2fa/setup:
+    post:
+      tags:
+      - Two-factor
+      summary: Create a TOTP secret and QR code
+      operationId: post2faSetup
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  secret:
+                    type: string
+                  qr:
+                    type: string
+                    description: 'data: URI'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /2fa/enable:
+    post:
+      tags:
+      - Two-factor
+      summary: Confirm the first code
+      operationId: post2faEnable
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+                  pattern: ^\d{6}$
+              required:
+              - code
+  /accounts/me:
+    get:
+      tags:
+      - Accounts
+      summary: Balance, number and type
+      operationId: getAccountsMe
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  number:
+                    type: string
+                    pattern: ^\d{10}$
+                    example: '1234567890'
+                  balance:
+                    type: integer
+                    description: US cents
+                  frozen:
+                    type: boolean
+                  type:
+                    type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /accounts/freeze:
+    post:
+      tags:
+      - Accounts
+      summary: Freeze or unfreeze own account
+      operationId: postAccountsFreeze
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  frozen:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                frozen:
+                  type: boolean
+              required:
+              - frozen
+  /accounts/deposit:
+    post:
+      tags:
+      - Money
+      summary: Deposit
+      operationId: postAccountsDeposit
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: number
+                  minimum: 1
+                  maximum: 10000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - amount
+  /accounts/withdraw:
+    post:
+      tags:
+      - Money
+      summary: Withdraw
+      operationId: postAccountsWithdraw
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+                  overdraft:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - amount
+  /transactions/transfer:
+    post:
+      tags:
+      - Money
+      summary: Transfer to another account
+      operationId: postTransactionsTransfer
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                toAccount:
+                  type: string
+                  pattern: ^\d{10}$
+                  example: '1234567890'
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+                note:
+                  type: string
+                  maxLength: 80
+              required:
+              - toAccount
+              - amount
+  /ledger/verify:
+    get:
+      tags:
+      - Ledger
+      summary: Re-check the hash chain of own account
+      operationId: getLedgerVerify
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  valid:
+                    type: boolean
+                  entries:
+                    type: integer
+                  brokenAt:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /transactions:
+    get:
+      tags:
+      - History
+      summary: Last 50 transactions
+      operationId: getTransactions
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    type:
+                      type: string
+                    note:
+                      type: string
+                    date:
+                      type: string
+                      format: date-time
+                    counterparty:
+                      type: string
+                    amount:
+                      type: integer
+                      description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: type
+        in: query
+        schema:
+          type: string
+          enum:
+          - deposit
+          - withdrawal
+          - transfer
+          - in
+          - out
+  /transactions/export.csv:
+    get:
+      tags:
+      - History
+      summary: CSV statement
+      operationId: getTransactionsExportCsv
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            text/csv:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /activity:
+    get:
+      tags:
+      - History
+      summary: Last 15 security events
+      operationId: getActivity
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    event:
+                      type: string
+                    ip:
+                      type: string
+                    createdAt:
+                      type: string
+                      format: date-time
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /analytics:
+    get:
+      tags:
+      - History
+      summary: Money in/out for 6 months
+      operationId: getAnalytics
+      description: 'Access: session'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    month:
+                      type: string
+                    in:
+                      type: integer
+                      description: US cents
+                    out:
+                      type: integer
+                      description: US cents
+        '401':
+          $ref: '#/components/responses/E401'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /payees:
+    get:
+      tags:
+      - Payees
+      summary: List payees
+      operationId: getPayees
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    _id:
+                      type: string
+                    name:
+                      type: string
+                    number:
+                      type: string
+                      pattern: ^\d{10}$
+                      example: '1234567890'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+    post:
+      tags:
+      - Payees
+      summary: Save a payee (max 20)
+      operationId: postPayees
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  _id:
+                    type: string
+                  name:
+                    type: string
+                  number:
+                    type: string
+                    pattern: ^\d{10}$
+                    example: '1234567890'
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                number:
+                  type: string
+                  pattern: ^\d{10}$
+                  example: '1234567890'
+              required:
+              - name
+              - number
+  /payees/{id}:
+    delete:
+      tags:
+      - Payees
+      summary: Remove a payee
+      operationId: deletePayeesId
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+  /cards:
+    get:
+      tags:
+      - Cards
+      summary: Active virtual cards
+      operationId: getCards
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    label:
+                      type: string
+                    last4:
+                      type: string
+                    expiry:
+                      type: string
+                    frozen:
+                      type: boolean
+                    dailyLimit:
+                      type: integer
+                      description: US cents
+                    spentToday:
+                      type: integer
+                      description: US cents
+                    status:
+                      type: string
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+    post:
+      tags:
+      - Cards
+      summary: Issue a card (max 3)
+      operationId: postCards
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  label:
+                    type: string
+                  last4:
+                    type: string
+                  expiry:
+                    type: string
+                  frozen:
+                    type: boolean
+                  dailyLimit:
+                    type: integer
+                    description: US cents
+                  spentToday:
+                    type: integer
+                    description: US cents
+                  status:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                label:
+                  type: string
+                  maxLength: 30
+  /cards/{id}/freeze:
+    post:
+      tags:
+      - Cards
+      summary: Freeze or unfreeze
+      operationId: postCardsIdFreeze
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  label:
+                    type: string
+                  last4:
+                    type: string
+                  expiry:
+                    type: string
+                  frozen:
+                    type: boolean
+                  dailyLimit:
+                    type: integer
+                    description: US cents
+                  spentToday:
+                    type: integer
+                    description: US cents
+                  status:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                frozen:
+                  type: boolean
+              required:
+              - frozen
+  /cards/{id}/limit:
+    post:
+      tags:
+      - Cards
+      summary: Set daily limit
+      operationId: postCardsIdLimit
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  label:
+                    type: string
+                  last4:
+                    type: string
+                  expiry:
+                    type: string
+                  frozen:
+                    type: boolean
+                  dailyLimit:
+                    type: integer
+                    description: US cents
+                  spentToday:
+                    type: integer
+                    description: US cents
+                  status:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                limit:
+                  type: number
+                  minimum: 1
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - limit
+  /cards/{id}/reveal:
+    post:
+      tags:
+      - Cards
+      summary: Show full number (password required)
+      operationId: postCardsIdReveal
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pan:
+                    type: string
+                  expiry:
+                    type: string
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                password:
+                  type: string
+              required:
+              - password
+  /cards/{id}/pay:
+    post:
+      tags:
+      - Cards
+      summary: Simulated purchase
+      operationId: postCardsIdPay
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                merchant:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - merchant
+              - amount
+  /cards/{id}:
+    delete:
+      tags:
+      - Cards
+      summary: Close a card
+      operationId: deleteCardsId
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+  /goals:
+    get:
+      tags:
+      - Goals
+      summary: List goals
+      operationId: getGoals
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    _id:
+                      type: string
+                    name:
+                      type: string
+                    target:
+                      type: integer
+                      description: US cents
+                    saved:
+                      type: integer
+                      description: US cents
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+    post:
+      tags:
+      - Goals
+      summary: Create a goal (max 10)
+      operationId: postGoals
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  _id:
+                    type: string
+                  name:
+                    type: string
+                  target:
+                    type: integer
+                    description: US cents
+                  saved:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+                target:
+                  type: number
+                  minimum: 1
+                  maximum: 1000000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - name
+              - target
+  /goals/{id}/add:
+    post:
+      tags:
+      - Goals
+      summary: Move money into a goal
+      operationId: postGoalsIdAdd
+      description: 'Access: mfa'
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+                  saved:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - amount
+  /goals/{id}/withdraw:
+    post:
+      tags:
+      - Goals
+      summary: Move money back
+      operationId: postGoalsIdWithdraw
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: integer
+                    description: US cents
+                  saved:
+                    type: integer
+                    description: US cents
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: number
+                  minimum: 0.01
+                  maximum: 5000
+                  example: 25.5
+                  description: US dollars
+              required:
+              - amount
+  /goals/{id}:
+    delete:
+      tags:
+      - Goals
+      summary: Delete an empty goal
+      operationId: deleteGoalsId
+      description: 'Access: mfa'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+  /admin/stats:
+    get:
+      tags:
+      - Admin
+      summary: Totals
+      operationId: getAdminStats
+      description: 'Access: admin'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:
+                    type: integer
+                  txns:
+                    type: integer
+                  total:
+                    type: integer
+                    description: US cents
+                  frozen:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /admin/users:
+    get:
+      tags:
+      - Admin
+      summary: Customers (max 100)
+      operationId: getAdminUsers
+      description: 'Access: admin'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: true
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /admin/users/{id}/freeze:
+    post:
+      tags:
+      - Admin
+      summary: Freeze or unfreeze a customer
+      operationId: postAdminUsersIdFreeze
+      description: 'Access: admin'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  frozen:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/E400'
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '404':
+          $ref: '#/components/responses/E404'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^[0-9a-f]{24}$
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                frozen:
+                  type: boolean
+              required:
+              - frozen
+  /admin/interest/run:
+    post:
+      tags:
+      - Admin
+      summary: Run monthly savings interest
+      operationId: postAdminInterestRun
+      description: 'Access: admin'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accounts:
+                    type: integer
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+  /audit:
+    get:
+      tags:
+      - Audit
+      summary: Last 30 audit records
+      operationId: getAudit
+      description: 'Access: auditor'
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    event:
+                      type: string
+                    who:
+                      type: string
+                    ip:
+                      type: string
+                    date:
+                      type: string
+                      format: date-time
+        '401':
+          $ref: '#/components/responses/E401'
+        '403':
+          $ref: '#/components/responses/E403'
+        '429':
+          $ref: '#/components/responses/E429'
+        '500':
+          $ref: '#/components/responses/E500'
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: sid
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        need2fa:
+          type: boolean
+      required:
+      - error
+  responses:
+    E400:
+      description: Invalid input or business rule (ERR_INVALID_AMOUNT, ERR_INSUFFICIENT_FUNDS, ...)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E401:
+      description: Not signed in or wrong credentials (ERR_INVALID_MFA)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E403:
+      description: Not allowed (ERR_MFA_REQUIRED, ERR_ACCOUNT_INACTIVE, role)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E404:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E409:
+      description: E-mail already registered
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E423:
+      description: ERR_ACCOUNT_LOCKED
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E429:
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    E500:
+      description: Unexpected error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
