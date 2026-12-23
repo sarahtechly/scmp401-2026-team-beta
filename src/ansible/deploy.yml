@@ -1,0 +1,134 @@
+---
+# Deploys the bank to an Ubuntu 22.04/24.04/26.04 server with HTTPS.
+#   ansible-playbook -i src/ansible/inventory.ini src/ansible/deploy.yml --private-key key.pem
+# Open ports 22, 80 and 443 in the cloud firewall (AWS security group) first.
+- name: Deploy the Secure Banking System
+  hosts: bank
+  become: true
+  vars:
+    app_dir: /opt/bank
+    release_archive: /tmp/bank-release.tar.gz
+    compose: docker compose -p bank -f docker-compose.yml -f docker-compose.prod.yml
+
+  tasks:
+    - name: Check that the inventory has been filled in
+      ansible.builtin.assert:
+        that:
+          - domain is defined
+          - domain | length > 0
+          - "'CHANGE_ME' not in domain"
+        fail_msg: "Set ansible_host and domain in src/ansible/inventory.ini"
+
+    - name: Install Docker and tools
+      ansible.builtin.apt:
+        name:
+          - docker.io
+          - docker-compose-v2
+          - openssl
+        state: present
+        update_cache: true
+
+    - name: Start Docker on boot
+      ansible.builtin.service:
+        name: docker
+        state: started
+        enabled: true
+
+    - name: Create the application folder
+      ansible.builtin.file:
+        path: "{{ app_dir }}/src"
+        state: directory
+        mode: "0750"
+
+    - name: Pack the source code (without secrets, dependencies or backups)
+      ansible.builtin.command:
+        argv:
+          - tar
+          - -czf
+          - "{{ release_archive }}"
+          - --exclude=node_modules
+          - --exclude=dist
+          - --exclude=.env
+          - --exclude=backups
+          - --exclude=.git
+          - -C
+          - "{{ playbook_dir }}/.."
+          - .
+      delegate_to: localhost
+      become: false
+      changed_when: true
+
+    - name: Upload release archive to the server
+      ansible.builtin.copy:
+        src: "{{ release_archive }}"
+        dest: "{{ release_archive }}"
+        mode: "0600"
+
+    - name: Extract release archive on the server
+      ansible.builtin.unarchive:
+        src: "{{ release_archive }}"
+        dest: "{{ app_dir }}/src"
+        remote_src: true
+
+    - name: Create .env with secrets (first deployment only, never overwritten)
+      ansible.builtin.shell: |
+        set -eu
+        umask 077
+
+        JWT_VAL="{{ jwt_secret | default('') }}"
+        ENC_VAL="{{ enc_key | default('') }}"
+        BACKUP_VAL="{{ backup_passphrase | default('') }}"
+        MONGO_USER_VAL="{{ mongo_user | default('bank') }}"
+        MONGO_PASS_VAL="{{ mongo_pass | default('') }}"
+        COOKIE_SECURE_VAL="{{ cookie_secure | default('true') }}"
+
+        [ -n "$JWT_VAL" ] || JWT_VAL="$(openssl rand -hex 32)"
+        [ -n "$ENC_VAL" ] || ENC_VAL="$(openssl rand -hex 32)"
+        [ -n "$BACKUP_VAL" ] || BACKUP_VAL="$(openssl rand -hex 32)"
+        [ -n "$MONGO_PASS_VAL" ] || MONGO_PASS_VAL="$(openssl rand -hex 24)"
+
+        {
+          echo "JWT_SECRET=${JWT_VAL}"
+          echo "ENC_KEY=${ENC_VAL}"
+          echo "BACKUP_PASSPHRASE=${BACKUP_VAL}"
+          echo "MONGO_USER=${MONGO_USER_VAL}"
+          echo "MONGO_PASS=${MONGO_PASS_VAL}"
+          echo "COOKIE_SECURE=${COOKIE_SECURE_VAL}"
+        } > .env
+      args:
+        chdir: "{{ app_dir }}/src"
+        creates: "{{ app_dir }}/src/.env"
+        executable: /bin/bash
+      no_log: true
+
+    - name: Set the public domain in .env
+      ansible.builtin.lineinfile:
+        path: "{{ app_dir }}/src/.env"
+        regexp: "^DOMAIN="
+        line: "DOMAIN={{ domain }}"
+        create: true
+        mode: "0600"
+
+    - name: Build and start the containers
+      ansible.builtin.command: "{{ compose }} up -d --build --wait --wait-timeout 300"
+      args:
+        chdir: "{{ app_dir }}/src"
+      changed_when: true
+
+    - name: Reload the TLS proxy (picks up Caddyfile changes)
+      ansible.builtin.command: "{{ compose }} restart tls"
+      args:
+        chdir: "{{ app_dir }}/src"
+      changed_when: true
+
+    - name: Check the HTTPS health endpoint
+      ansible.builtin.uri:
+        url: "https://{{ domain }}/api/health"
+        validate_certs: "{{ domain != 'localhost' }}"
+        timeout: 15
+      delegate_to: localhost
+      become: false
+      register: health
+      retries: 12
+      delay: 10
+      until: health.status == 200
