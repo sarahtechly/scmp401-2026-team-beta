@@ -1,0 +1,16 @@
+# Secrets: never commit real environment files (the empty example is allowed)
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/
+
+# Local data and backups
+backups/
+bank.db
+__pycache__/
+.pytest_cache/
+.venv/
