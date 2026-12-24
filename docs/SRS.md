@@ -278,7 +278,7 @@ These requirements refine **UR-3**, **UR-4** and **UR-5**. All monetary operatio
 
 ### 6.2 UML Use Case Diagram
 
-![UML use case diagram of the Secure Banking Application](usecase-diagram.svg)
+![UML use case diagram of the Secure Banking Application](usecase-diagram.png)
 
 *Figure 1 – Use case diagram of the Secure Banking Application. Solid lines are associations. Dashed arrows labelled «include» point from a base use case to a step it always performs. Dashed arrows labelled «extend» point from an optional use case to the base use case it extends, with the condition in brackets. Hollow triangles show generalization and point to the parent.*
 
