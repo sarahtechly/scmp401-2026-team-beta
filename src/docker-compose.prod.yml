@@ -1,0 +1,23 @@
+# Production override: adds HTTPS. Run:  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+services:
+  server:
+    environment:
+      COOKIE_SECURE: "true"
+      RP_ID: ${DOMAIN:?set DOMAIN in .env}
+      RP_ORIGIN: https://${DOMAIN}
+      APP_URL: https://${DOMAIN}
+  tls:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [client]
+    environment:
+      DOMAIN: ${DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data          # certificates: keep this volume, Let's Encrypt limits how often you can re-issue
+      - caddy-config:/config
+    networks: [internal]
+volumes:
+  caddy-data:
+  caddy-config:

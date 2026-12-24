@@ -1,0 +1,13 @@
+# TLS termination (NFR 5.1: TLS 1.3). Caddy gets and renews the certificate itself and redirects HTTP to HTTPS.
+# DOMAIN=localhost gives a self-signed local certificate (for testing); a public domain gets Let's Encrypt.
+{$DOMAIN:localhost} {
+	tls {
+		protocols tls1.3
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	encode gzip
+	reverse_proxy client:8080
+}
