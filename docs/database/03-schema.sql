@@ -1,143 +1,88 @@
--- =============================================================================
--- docs/database/03-schema.sql
--- SCMP 401 - Milestone 3 - Secure Web-Based Banking System
--- PostgreSQL (production) schema.  Author: Hazhan (Database Lead)
---
--- Money is DECIMAL(15,2) here.  The SQLite prototype (prototype/schema.sql)
--- stores whole cents in INTEGER columns ending in _cents; same design, other type.
---
--- Run once on an empty database:   psql -v ON_ERROR_STOP=1 -f 03-schema.sql
--- Needs PostgreSQL 13+ (gen_random_uuid() and sha256() are built in).
--- =============================================================================
+# Data dictionary
 
-BEGIN;
+## users
 
--- One schema per module of the Modular Monolith -------------------------------
-CREATE SCHEMA auth;          -- users, credentials, MFA, lockout
-CREATE SCHEMA accounts;      -- account types and accounts
-CREATE SCHEMA transactions;  -- the money ledger
-CREATE SCHEMA audit;         -- tamper-evident audit trail
+| Field | SQL type | Null? | Key / Index | Constraint | Description |
+|---|---|---|---|---|---|
+| user_id | UUID | NO | PK |  | Internal ID |
+| username | VARCHAR(50) | NO | UNIQUE |  | Sign-in name |
+| full_name | VARCHAR(100) | NO |  |  | Person's name |
+| email | VARCHAR(254) | NO | UNIQUE |  | Email address |
+| phone | VARCHAR(20) | YES |  |  | Phone number |
+| password_hash | VARCHAR(60) | NO |  | BCrypt, cost 12 | Hashed password |
+| mfa_secret | VARCHAR(64) | NO |  | Base32 | TOTP secret |
+| mfa_enrolled | BOOLEAN | NO |  |  | MFA set up |
+| role | VARCHAR(10) | NO |  | CUSTOMER, BANK_ADMIN, AUDITOR | Access role |
+| status | VARCHAR(10) | NO |  | ACTIVE, LOCKED, DISABLED | Login state |
+| failed_login_count | INTEGER | NO |  | >= 0 | Wrong password count |
+| first_failed_at | TIMESTAMPTZ | YES |  |  | Start of 5-minute window |
+| locked_until | TIMESTAMPTZ | YES |  |  | End of lockout |
+| created_at | TIMESTAMPTZ | NO |  | default now() | Registration time |
 
--- -----------------------------------------------------------------------------
--- auth.users
--- -----------------------------------------------------------------------------
-CREATE TABLE auth.users (
-  user_id            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
-  username           VARCHAR(50)  NOT NULL UNIQUE,
-  full_name          VARCHAR(100) NOT NULL,
-  email              VARCHAR(254) NOT NULL UNIQUE,
-  phone              VARCHAR(20),
-  password_hash      VARCHAR(100) NOT NULL,                 -- BCrypt (cost 12), never the password
-  mfa_secret         VARCHAR(64)  NOT NULL,                 -- Base32 TOTP secret (encrypt at application level)
-  mfa_enrolled       BOOLEAN      NOT NULL DEFAULT FALSE,
-  role               VARCHAR(10)  NOT NULL DEFAULT 'CUSTOMER'
-                       CHECK (role IN ('CUSTOMER', 'BANK_ADMIN', 'AUDITOR')),
-  status             VARCHAR(10)  NOT NULL DEFAULT 'ACTIVE'
-                       CHECK (status IN ('ACTIVE', 'LOCKED', 'DISABLED')),
-  failed_login_count INTEGER      NOT NULL DEFAULT 0 CHECK (failed_login_count >= 0),
-  first_failed_at    TIMESTAMPTZ,                           -- start of the 5-minute failure window
-  locked_until       TIMESTAMPTZ,                           -- set to now() + 15 min after 3 failures
-  created_at         TIMESTAMPTZ  NOT NULL DEFAULT now()
-);
+## account_types
 
--- -----------------------------------------------------------------------------
--- accounts.account_types  (parameters that depend on the TYPE, not on the account -> 3NF)
--- -----------------------------------------------------------------------------
-CREATE TABLE accounts.account_types (
-  type_code            VARCHAR(10)   PRIMARY KEY CHECK (type_code IN ('CURRENT', 'SAVINGS')),
-  display_name         VARCHAR(50)   NOT NULL,
-  default_overdraft    DECIMAL(15,2) NOT NULL CHECK (default_overdraft BETWEEN 0 AND 500),
-  min_balance          DECIMAL(15,2) NOT NULL CHECK (min_balance >= 0),
-  annual_interest_rate DECIMAL(5,4)  NOT NULL CHECK (annual_interest_rate BETWEEN 0 AND 0.2000),  -- 0.0250 = 2.5 %
-  updated_at           TIMESTAMPTZ,
-  updated_by           UUID REFERENCES auth.users(user_id),
-  CHECK (type_code = 'CURRENT' OR default_overdraft = 0)
-);
+| Field | SQL type | Null? | Key / Index | Constraint | Description |
+|---|---|---|---|---|---|
+| type_code | VARCHAR(10) | NO | PK | CURRENT, SAVINGS | Account type |
+| display_name | VARCHAR(50) | NO |  |  | Name on screen |
+| default_overdraft | DECIMAL(15,2) | NO |  | 0 to 500; 0 for Savings | Overdraft for new accounts |
+| min_balance | DECIMAL(15,2) | NO |  | >= 0 | Required minimum |
+| annual_interest_rate | DECIMAL(5,2) | NO |  | 0 to 20 (%) | Yearly interest |
+| updated_at | TIMESTAMPTZ | YES |  |  | Last change |
+| updated_by | UUID | YES | FK users |  | Admin who changed it |
 
--- -----------------------------------------------------------------------------
--- accounts.accounts
--- -----------------------------------------------------------------------------
-CREATE TABLE accounts.accounts (
-  account_id      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  account_number  CHAR(10) NOT NULL UNIQUE CHECK (account_number ~ '^[0-9]{10}$'),
-  user_id         UUID NOT NULL REFERENCES auth.users(user_id),
-  type_code       VARCHAR(10) NOT NULL REFERENCES accounts.account_types(type_code),
-  balance         DECIMAL(15,2) NOT NULL DEFAULT 0.00,
-  overdraft_limit DECIMAL(15,2) NOT NULL DEFAULT 0.00 CHECK (overdraft_limit BETWEEN 0 AND 500),
-  currency        CHAR(3) NOT NULL DEFAULT 'USD',
-  status          VARCHAR(10) NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','FROZEN','CLOSED')),
-  created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CHECK (balance + overdraft_limit >= 0.00),
-  CHECK (type_code = 'CURRENT' OR overdraft_limit = 0)
-);
-CREATE INDEX idx_accounts_user ON accounts.accounts(user_id);
+## accounts
 
--- -----------------------------------------------------------------------------
--- transactions.ledger_transactions  (associative entity: accounts M:N accounts)
--- -----------------------------------------------------------------------------
-CREATE TABLE transactions.ledger_transactions (
-  tx_id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  tx_type              VARCHAR(10) NOT NULL CHECK (tx_type IN ('DEPOSIT', 'WITHDRAWAL', 'TRANSFER', 'INTEREST')),
-  status               VARCHAR(10) NOT NULL CHECK (status IN ('PENDING', 'COMPLETED', 'FAILED')),
-  source_account_id    UUID REFERENCES accounts.accounts(account_id),   -- NULL for DEPOSIT / INTEREST
-  target_account_id    UUID REFERENCES accounts.accounts(account_id),   -- NULL for WITHDRAWAL
-  amount               DECIMAL(15,2) NOT NULL CHECK (amount > 0),
-  source_balance_after DECIMAL(15,2),
-  target_balance_after DECIMAL(15,2),
-  description          VARCHAR(200),
-  failure_code         VARCHAR(30),                                     -- e.g. ERR_INSUFFICIENT_FUNDS when FAILED
-  initiated_by         UUID NOT NULL REFERENCES auth.users(user_id),
-  created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-  CHECK (source_account_id IS NULL OR target_account_id IS NULL OR source_account_id <> target_account_id),
-  CHECK (status <> 'FAILED' OR failure_code IS NOT NULL)
-);
-CREATE INDEX idx_ledger_source ON transactions.ledger_transactions(source_account_id, created_at);
-CREATE INDEX idx_ledger_target ON transactions.ledger_transactions(target_account_id, created_at);
+| Field | SQL type | Null? | Key / Index | Constraint | Description |
+|---|---|---|---|---|---|
+| account_id | UUID | NO | PK |  | Internal ID |
+| account_number | CHAR(10) | NO | UNIQUE index | 10 digits | Shown to customers |
+| user_id | UUID | NO | FK users, index |  | Owner |
+| type_code | VARCHAR(10) | NO | FK account_types |  | Account type |
+| balance | DECIMAL(15,2) | NO |  | balance + overdraft_limit >= 0 | Current balance |
+| overdraft_limit | DECIMAL(15,2) | NO |  | 0 to 500; 0 for Savings | Agreed overdraft |
+| currency | CHAR(3) | NO |  | default USD | Currency |
+| status | VARCHAR(10) | NO |  | ACTIVE, FROZEN, CLOSED | Frozen = no money moves |
+| created_at | TIMESTAMPTZ | NO |  | default now() | Opening time |
 
--- -----------------------------------------------------------------------------
--- audit.audit_logs  (hash chain: each row stores the hash of the previous row)
--- -----------------------------------------------------------------------------
-CREATE TABLE audit.audit_logs (
-  audit_id           BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  event_type         VARCHAR(50) NOT NULL,                              -- e.g. LOGIN_SUCCESS, TRANSFER, ACCOUNT_FROZEN
-  outcome            VARCHAR(7)  NOT NULL CHECK (outcome IN ('SUCCESS', 'FAILURE')),
-  user_id            UUID REFERENCES auth.users(user_id),
-  username_attempted VARCHAR(50),
-  account_id         UUID REFERENCES accounts.accounts(account_id),
-  tx_id              UUID REFERENCES transactions.ledger_transactions(tx_id),
-  ip_address         VARCHAR(45),                                       -- text on purpose: the hashed text must not change
-  details            TEXT,                                              -- JSON text (TEXT, not JSONB, so the hashed bytes never change)
-  prev_hash          CHAR(64) NOT NULL,
-  entry_hash         CHAR(64) NOT NULL UNIQUE,
-  created_at         TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-CREATE INDEX idx_audit_created ON audit.audit_logs(created_at);
-CREATE INDEX idx_audit_tx      ON audit.audit_logs(tx_id);
+## ledger_transactions
 
--- -----------------------------------------------------------------------------
--- Ledger and audit are APPEND-ONLY: no UPDATE, no DELETE, no TRUNCATE.
--- A mistake is fixed by adding a new (correcting) row, never by editing history.
--- That is why a ledger row is inserted with its FINAL status (COMPLETED or FAILED).
--- -----------------------------------------------------------------------------
-CREATE FUNCTION audit.block_change() RETURNS trigger AS $$
-BEGIN RAISE EXCEPTION '% is append-only', TG_TABLE_NAME; END; $$ LANGUAGE plpgsql;
+| Field | SQL type | Null? | Key / Index | Constraint | Description |
+|---|---|---|---|---|---|
+| tx_id | UUID | NO | PK |  | Transaction ID |
+| tx_type | VARCHAR(10) | NO |  | DEPOSIT, WITHDRAWAL, TRANSFER, INTEREST | Kind |
+| status | VARCHAR(10) | NO |  | PENDING, COMPLETED, FAILED | Result |
+| source_account_id | UUID | YES | FK accounts, index | differs from target | Money from |
+| target_account_id | UUID | YES | FK accounts, index | differs from source | Money to |
+| amount | DECIMAL(15,2) | NO |  | > 0 | Amount |
+| source_balance_after | DECIMAL(15,2) | YES |  |  | Source balance afterwards |
+| target_balance_after | DECIMAL(15,2) | YES |  |  | Target balance afterwards |
+| description | VARCHAR(200) | YES |  |  | Note |
+| failure_code | VARCHAR(40) | YES |  | required if FAILED | Error code |
+| initiated_by | UUID | NO | FK users |  | Who started it |
+| created_at | TIMESTAMPTZ | NO | index with account | default now() | Time |
 
-CREATE TRIGGER ledger_append_only BEFORE UPDATE OR DELETE ON transactions.ledger_transactions
-  FOR EACH ROW EXECUTE FUNCTION audit.block_change();
-CREATE TRIGGER ledger_no_truncate BEFORE TRUNCATE ON transactions.ledger_transactions
-  FOR EACH STATEMENT EXECUTE FUNCTION audit.block_change();
+## audit_logs
 
-CREATE TRIGGER audit_append_only BEFORE UPDATE OR DELETE ON audit.audit_logs
-  FOR EACH ROW EXECUTE FUNCTION audit.block_change();
-CREATE TRIGGER audit_no_truncate BEFORE TRUNCATE ON audit.audit_logs
-  FOR EACH STATEMENT EXECUTE FUNCTION audit.block_change();
+| Field | SQL type | Null? | Key / Index | Constraint | Description |
+|---|---|---|---|---|---|
+| audit_id | BIGINT | NO | PK | identity | Entry number |
+| event_type | VARCHAR(40) | NO |  |  | What happened |
+| outcome | VARCHAR(10) | NO |  | SUCCESS, FAILURE | Result |
+| user_id | UUID | YES | FK users |  | Who |
+| username_attempted | VARCHAR(50) | YES |  |  | Name typed at sign-in |
+| account_id | UUID | YES | FK accounts |  | Account involved |
+| tx_id | UUID | YES | FK ledger, index |  | Transaction involved |
+| ip_address | INET | YES |  |  | Client address |
+| details | JSONB | YES |  |  | Extra data |
+| prev_hash | CHAR(64) | NO |  |  | Previous entry's hash |
+| entry_hash | CHAR(64) | NO | UNIQUE |  | This entry's hash |
+| created_at | TIMESTAMPTZ | NO | index | default now() | Time |
 
--- -----------------------------------------------------------------------------
--- Reference data: the two account types (values from the SRS)
--- -----------------------------------------------------------------------------
-INSERT INTO accounts.account_types
-  (type_code, display_name,      default_overdraft, min_balance, annual_interest_rate) VALUES
-  ('CURRENT', 'Current Account', 500.00,             0.00,        0.0000),
-  ('SAVINGS', 'Savings Account', 0.00,               100.00,      0.0250);
+## Normalisation (3NF)
+- **1NF:** every column holds one value; there are no repeating groups.
+- **2NF:** every table has a single-column primary key, so there are no partial dependencies.
+- **3NF:** no non-key column depends on another non-key column. Interest rate and minimum balance depend on the account **type**, so they live in `account_types`. Copying them into every account would cause update anomalies.
+- **overdraft_limit** is in `accounts` because it is agreed for that account, so it depends on `account_id`.
 
-COMMIT;
+**Savings minimum:** a Savings account opens at $0.00 but transfers must leave $100.00. The database CHECK only stops going past the overdraft; the $100 rule is checked inside the transaction.
