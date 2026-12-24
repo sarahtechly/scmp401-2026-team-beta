@@ -20,9 +20,11 @@ This repository holds the Milestone 1 deliverables: the Software Requirements Sp
 
 | Folder | Contents |
 |---|---|
-| `docs/` | SRS (`SRS.md`) and UML use case diagram |
-| `src/` | Application code (starts in Milestone 2) |
-| `tests/` | Automated JUnit test suites (start in Milestone 2) |
+| `docs/` | SRS (`SRS.md`), requirements traceability (`requirements-traceability.md`), use case diagram |
+| `docs/ui-ux/`, `docs/api/` | IA map, user flows, wireframes, OpenAPI specification |
+| `docs/architecture/` | Milestone 2: architecture, diagrams, security analysis, slides |
+| `src/` | Application code: Node.js API, React client, Docker, CI/CD (see `src/README.md` to run it) |
+| `tests/` | Automated test suites for UR-1 to UR-5 (49 tests, see `tests/README.md`) |
 
 ## Workflow
 
@@ -34,3 +36,4 @@ This repository holds the Milestone 1 deliverables: the Software Requirements Sp
 ## Project board
 
 Sprint 1 backlog: https://github.com/users/sarahtechly/projects/3
+
